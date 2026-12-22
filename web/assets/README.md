@@ -1,29 +1,27 @@
 # Brand assets
 
-## logo.svg — the mimik logo in the header
+| File | Used for |
+|---|---|
+| `logo.png` | The mimik logo on the **light** theme (dark wordmark) |
+| `logo-dark.png` | The mimik logo on the **dark** theme (light wordmark) |
 
-This repository does **not** ship the mimik logo: it is a trademarked brand asset and
-has to come from mimik's own brand pack rather than be recreated.
+Both are 221 × 84, cropped tight to the wordmark and sized for the header, which shows
+them 28 px tall (3× for high-density screens). `npm run build:ui` inlines them as data
+URIs, so nothing is fetched at runtime — the mesh is expected to work offline.
 
-To show it, save the official file here as **`logo.svg`**:
+## Replacing them
 
-```
-web/assets/logo.svg
-```
+Drop in a new `logo.png` and the build picks it up. `.svg`, `.webp` and `.jpg` work too;
+an SVG is preferred if you have one, since it is smaller and scales perfectly.
 
-`npm run build:ui` inlines it into the page automatically (nothing is fetched at
-runtime — the mesh is expected to work offline). Restart the server and it appears at
-the far left of the header, followed by a divider and the Tile Canvas mark.
+**Size it before committing.** The build inlines the file as-is, so a full-resolution
+export would bloat the mimOE bundle. Aim for roughly 84 px tall, cropped to the artwork
+with no surrounding padding.
 
-A `.png` works too: name it `logo.png`.
+The dark variant was made by lifting only the near-neutral pixels of the wordmark to a
+light grey and leaving the saturated dots untouched, so the colours stay correct on both
+backgrounds. If you supply a new `logo.png` without a matching `logo-dark.png`, the same
+image is used on both themes — fine for a logo that already reads on dark.
 
-**Dark mode.** If the logo is dark ink meant for light backgrounds, add this to
-`web/assets/logo.css` and the build will pick it up:
-
-```css
-:root { --logo-filter: invert(1) brightness(1.6); }
-```
-
-Better still, supply a light-on-dark version of the logo and leave the filter alone.
-
-With no file here, the header simply starts with the Tile Canvas mark. Nothing breaks.
+With no `logo.*` here at all, the header simply starts with the Tile Canvas mark.
+Nothing breaks.

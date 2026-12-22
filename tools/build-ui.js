@@ -18,29 +18,42 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'web');
 const assets = path.join(webDir, 'assets');
 
-/** The mimik logo, if the user has dropped it into web/assets/. See that folder's README. */
+/**
+ * The mimik logo, from web/assets/. Two files, already sized for the header:
+ *   logo.png       dark wordmark, for the light theme
+ *   logo-dark.png  light wordmark, for the dark theme (optional)
+ * They are inlined as data URIs so nothing is fetched at runtime.
+ */
+function dataUri(file) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  if (ext === 'svg') {
+    const body = fs.readFileSync(file, 'utf8').replace(/<\?xml[\s\S]*?\?>/g, '').trim();
+    return 'data:image/svg+xml;base64,' + Buffer.from(body).toString('base64');
+  }
+  const mime = ext === 'jpg' ? 'jpeg' : ext;
+  return `data:image/${mime};base64,` + fs.readFileSync(file).toString('base64');
+}
+
+function findAsset(stem) {
+  for (const ext of ['svg', 'png', 'webp', 'jpg']) {
+    const f = path.join(assets, `${stem}.${ext}`);
+    if (fs.existsSync(f)) return f;
+  }
+  return null;
+}
+
 export function brandLogo() {
-  const svg = path.join(assets, 'logo.svg');
-  if (fs.existsSync(svg)) {
-    // Inline the SVG so it inherits colour and needs no second request.
-    const body = fs.readFileSync(svg, 'utf8')
-      .replace(/<\?xml[\s\S]*?\?>/g, '')
-      .replace(/<!DOCTYPE[\s\S]*?>/g, '')
-      .trim();
-    return { html: `<span class="logo" aria-label="mimik">${body}</span><span class="rule"></span>`, from: 'assets/logo.svg' };
-  }
-  for (const ext of ['png', 'webp', 'jpg']) {
-    const f = path.join(assets, `logo.${ext}`);
-    if (fs.existsSync(f)) {
-      const data = fs.readFileSync(f).toString('base64');
-      const mime = ext === 'jpg' ? 'jpeg' : ext;
-      return {
-        html: `<span class="logo"><img src="data:image/${mime};base64,${data}" alt="mimik"></span><span class="rule"></span>`,
-        from: `assets/logo.${ext}`,
-      };
-    }
-  }
-  return { html: '', from: null };
+  const light = findAsset('logo');
+  if (!light) return { html: '', from: null };
+  const dark = findAsset('logo-dark');
+  const img = (file, cls) => `<img class="${cls}" src="${dataUri(file)}" alt="mimik">`;
+  const inner = dark
+    ? img(light, 'l-light') + img(dark, 'l-dark')
+    : img(light, 'l-light l-dark');
+  return {
+    html: `<span class="logo">${inner}</span><span class="rule"></span>`,
+    from: path.basename(light) + (dark ? ' + ' + path.basename(dark) : ' (no dark variant)'),
+  };
 }
 
 export function buildHtml() {
