@@ -42,6 +42,9 @@ npm start
 
 Open **<http://localhost:8097>**. That is the whole thing — no mimOE needed yet.
 
+If `board-state` is running too (`npm start` in that repo), this finds it by itself and
+the header switches from **Demo mode** to **Mesh**. Nothing to configure either side.
+
 Stop it with `Ctrl + C`. To start from a clean slate: `npm start -- --fresh`.
 
 ### Using it
@@ -147,15 +150,60 @@ mimOE deployment to show the system.
 
 Set one environment variable at deploy time:
 
+**You normally set nothing.** The mim works out where `board-state` is, in this order,
+probing each one before believing it:
+
+| | Source | When |
+|---|---|---|
+| 1 | **Entered by hand** | Someone set it in the connection panel |
+| 2 | **Pinned at deploy time** | `BOARD_STATE_URL` was set |
+| 3 | **Found on the mesh** | mimOE link-local discovery saw a `board-state-v1` service |
+| 4 | **Detected automatically** | A board-state answering on this machine (`:8096`, or mimOE on `:8083`) |
+| 5 | *nothing* | Demo mode: the build is simulated in this mim |
+
+So on a laptop, `npm start` in both repos is enough — no flags, no environment variables.
+On mimOE, discovery takes over and there is still nothing to configure.
+
+### The connection panel
+
+Click the status pill in the header. It shows what you are connected to and how it was
+found, lists every board-state available, and takes an address by hand — useful for
+pointing at another machine during a demo. **Back to automatic** clears it.
+
+A typed address is checked before it is saved, so a wrong one is refused with the reason
+rather than silently breaking the UI.
+
 | Variable | Default | Meaning |
 |---|---|---|
-| `BOARD_STATE_URL` | *(empty)* | Base URL of the `board-state` mim. Empty means demo mode. |
+| `BOARD_STATE_URL` | *(empty)* | Pin board-state to one URL, skipping discovery |
+| `INSIGHT_API_KEY` | `1234` | Insight API key, from the mesh-foundation addon `.ini` |
 | `DEMO_ARMS` | `2` | Demo mode only: how many arms to simulate. |
 | `DEMO_TILE_SECONDS` | `1.4` | Demo mode only: seconds an arm takes per tile. |
 
+### How it finds board-state
+
+`mim/src/discovery.js` asks mimOE's **Insight API**, which ships pre-deployed with the
+mesh-foundation addon:
+
+```
+GET http://localhost:8083/mimik-mesh/insight/v1/nodes?type=linkLocal
+Authorization: Bearer <INSIGHT_API_KEY>
+```
+
+Each node returns its addresses and a `services[]` list whose `serviceType` is the mim
+image name, so board-state is found by looking for `board-state-v1` — by what a node
+runs, not by an address in a config file. Deploy it on any machine, move it later, and
+nothing here changes.
+
+Link-local discovery needs no JWT and no cloud, so this works offline. It covers one
+subnet; spanning networks needs account-based discovery and a stored JWT.
+
+`BOARD_STATE_URL` still wins when set, which is how you point at a board-state running
+locally during development.
+
 ### The contract with board-state
 
-`canvas-ui` expects exactly three endpoints. Anything implementing these works:
+The `board-state` repo implements these. Anything else implementing them works too:
 
 ```http
 POST   {BOARD_STATE_URL}/jobs            ← { size, cells[] }     start a build
@@ -229,6 +277,9 @@ Relative to the mim base path (`/api/canvas-ui/v1` on mimOE, or `/` locally).
 | `POST /job` | Send a design: `{ size, cells[] }` → `202` |
 | `DELETE /job` | Stop the current build |
 | `POST /demo/arm` | Demo mode only: `{ arm, action: "drop" \| "up" }` |
+| `GET /connection` | Where board-state is, how it was found, and what else is available |
+| `POST /connection` | Point at one by hand: `{ url }` — checked before it is saved |
+| `DELETE /connection` | Back to automatic |
 | `GET /config` | Palette sizes, mode, which board-state is in use |
 | `GET /healthcheck` | Liveness |
 
@@ -291,8 +342,11 @@ npm test         # 7 tests, ~2 s
 
 - **"Mesh unreachable" in the header.** The page cannot reach its own mim. Check the
   terminal is still running, and that the URL matches the port it printed.
-- **Demo mode when you expected live.** `BOARD_STATE_URL` was not set at deploy time.
-  Check with `curl .../config` and redeploy with the variable set.
+- **Demo mode when you expected live.** Nothing answered. Open the connection panel: it
+  lists what it found and lets you enter an address. Or `curl .../connection`.
+- **Nothing found on mimOE.** The board-state mim is not deployed, or it is on another
+  subnet. Check with
+  `curl 'http://localhost:8083/mimik-mesh/insight/v1/nodes?type=linkLocal' -H 'Authorization: Bearer 1234'`.
 - **`EADDRINUSE` on start.** Another process has the port: `npm start -- --port 8099`.
 - **The UI loads on this machine but not from a phone.** Use the machine's IP rather than
   `localhost`, and check the firewall allows the port (8083 for mimOE, 8097 locally).

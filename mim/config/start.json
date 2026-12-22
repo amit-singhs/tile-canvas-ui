@@ -6,6 +6,8 @@
     "MCM.API_ALIAS": "true",
     "MCM.MAX_EXECUTION_TIME_SEC": "30",
     "BOARD_STATE_URL": "",
-    "DEMO_ARMS": "2"
+    "DEMO_ARMS": "2",
+    "MESH": "",
+    "INSIGHT_API_KEY": "1234"
   }
 }

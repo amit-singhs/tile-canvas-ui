@@ -74,6 +74,70 @@ html[data-theme=light] .brand .l-dark{display:none}
 }
 .icon-btn:hover{color:var(--tx);border-color:var(--line-strong);background:var(--raised)}
 .icon-btn svg{width:15px;height:15px}
+.icon-btn.sm{width:26px;height:26px;border:0;background:transparent}
+
+/* ─────────────────────────────  connection  ───────────────────────────── */
+.conn-wrap{position:relative}
+.pill-btn{cursor:pointer}
+.pill-btn:hover{border-color:var(--line-strong);background:var(--raised);color:var(--tx)}
+.pill-btn .caret{width:12px;height:12px;opacity:.5;margin-left:-1px;transition:transform var(--fast)}
+.pill-btn[aria-expanded=true] .caret{transform:rotate(180deg)}
+.pill-btn[aria-expanded=true]{border-color:var(--line-strong);background:var(--raised)}
+.conn{
+  position:absolute;top:calc(100% + 8px);right:0;width:332px;z-index:40;
+  background:var(--panel);border:1px solid var(--line-strong);border-radius:16px;
+  box-shadow:0 2px 6px rgba(0,0,0,.18),0 24px 56px -20px rgba(0,0,0,.55);
+  overflow:hidden;animation:pop-in .16s var(--ease)
+}
+@keyframes pop-in{from{opacity:0;transform:translateY(-5px) scale(.985)}to{opacity:1;transform:none}}
+.conn-h{display:flex;align-items:center;gap:10px;padding:13px 12px 13px 15px}
+.conn-h-t{min-width:0;flex:1}
+.conn-h-t b{display:block;font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conn-h-t span{font-size:11.5px;color:var(--tx-3)}
+.conn-url{
+  margin:0 15px 13px;padding:7px 10px;border-radius:9px;background:var(--panel-2);
+  border:1px solid var(--line-soft);font-family:var(--mono);font-size:11px;color:var(--tx-2);
+  word-break:break-all;line-height:1.5
+}
+.conn-b{padding:13px 15px 15px;border-top:1px solid var(--line-soft);background:var(--panel-2)}
+.conn-lbl{font-size:10.5px;font-weight:500;letter-spacing:.07em;text-transform:uppercase;color:var(--tx-3);margin-bottom:8px}
+.conn-list{display:flex;flex-direction:column;gap:6px;margin-bottom:15px}
+.conn-opt{
+  display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:10px;width:100%;
+  background:var(--panel);border:1px solid var(--line-soft);text-align:left;transition:all var(--fast)
+}
+.conn-opt:hover:not(:disabled){border-color:var(--accent-line);background:var(--raised)}
+.conn-opt:disabled{cursor:default}
+.conn-opt .d{width:6px;height:6px;border-radius:50%;background:var(--tx-3);flex:none}
+.conn-opt.on .d{background:var(--ok)}
+.conn-opt .i{min-width:0;flex:1}
+.conn-opt .i b{display:block;font-size:12.5px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conn-opt .i span{font-size:10.5px;color:var(--tx-3);font-family:var(--mono)}
+.conn-opt .tag{font-size:10px;color:var(--accent);flex:none}
+.conn-none{font-size:12px;color:var(--tx-3);padding:9px 2px;line-height:1.55}
+.conn-form{display:flex;gap:6px}
+.conn-form input{
+  flex:1;min-width:0;height:34px;padding:0 11px;border-radius:9px;background:var(--panel);
+  border:1px solid var(--line);font-size:12px;font-family:var(--mono);transition:border-color var(--fast)
+}
+.conn-form input:focus{outline:none;border-color:var(--accent-line)}
+.conn-form input::placeholder{color:var(--tx-3);opacity:.7}
+.conn-go{
+  height:34px;padding:0 14px;border-radius:9px;background:var(--accent);color:#04201C;
+  font-size:12.5px;font-weight:500;flex:none;transition:filter var(--fast)
+}
+.conn-go:hover:not(:disabled){filter:brightness(1.08)}
+.conn-go:disabled{opacity:.45;cursor:not-allowed}
+.conn-msg{margin-top:9px;font-size:11.5px;line-height:1.5}
+.conn-msg.err{color:var(--text-danger,var(--danger))}
+.conn-msg.ok{color:var(--ok)}
+.conn-reset{
+  margin-top:13px;width:100%;height:32px;border-radius:9px;border:1px solid var(--line);
+  background:var(--panel);color:var(--tx-2);font-size:12px;transition:all var(--fast)
+}
+.conn-reset:hover:not(:disabled){color:var(--tx);border-color:var(--line-strong)}
+.conn-reset:disabled{opacity:.4;cursor:not-allowed}
+@media(max-width:560px){.conn{width:min(332px,calc(100vw - 32px))}}
 
 /* ─────────────────────────────  layout  ───────────────────────────── */
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:18px;align-items:start}
@@ -223,7 +287,34 @@ kbd{
       <div><h1>Tile Canvas</h1><p>Powered by mimOE</p></div>
     </div>
     <div class="spacer"></div>
-    <div class="pill" id="mesh"><span class="dot" id="meshDot"></span><span id="meshTxt">Connecting…</span></div>
+    <div class="conn-wrap">
+      <button class="pill pill-btn" id="mesh" aria-haspopup="dialog" aria-expanded="false" aria-controls="connPanel">
+        <span class="dot" id="meshDot"></span><span id="meshTxt">Connecting…</span>
+        <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="conn" id="connPanel" role="dialog" aria-label="Connection" hidden>
+        <div class="conn-h">
+          <span class="dot" id="connDot"></span>
+          <div class="conn-h-t"><b id="connName">Not connected</b><span id="connVia">checking…</span></div>
+          <button class="icon-btn sm" id="connClose" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="conn-url" id="connUrl">—</div>
+        <div class="conn-b">
+          <div class="conn-lbl">Available</div>
+          <div class="conn-list" id="connList"></div>
+          <div class="conn-lbl">Connect to an address</div>
+          <div class="conn-form">
+            <input id="connInput" type="url" inputmode="url" spellcheck="false" autocomplete="off"
+                   placeholder="http://192.168.1.42:8083/api/board-state/v1" aria-label="board-state address">
+            <button class="conn-go" id="connGo">Connect</button>
+          </div>
+          <div class="conn-msg" id="connMsg" hidden></div>
+          <button class="conn-reset" id="connReset">Back to automatic</button>
+        </div>
+      </div>
+    </div>
     <button class="icon-btn" id="theme" aria-label="Switch colour theme" title="Switch theme">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
     </button>

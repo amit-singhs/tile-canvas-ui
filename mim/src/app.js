@@ -10,11 +10,15 @@
  *   POST   /job          Send a design to the mesh   { size, cells[] }
  *   DELETE /job          Stop the current build
  *   POST   /demo/arm     Demo mode only: { arm, action: "drop" | "up" }
+ *   GET    /connection   Where board-state is, and what else is available
+ *   POST   /connection   Point at a board-state by hand: { url }
+ *   DELETE /connection   Go back to automatic
  *   GET    /config       Palette, grid sizes, which board-state is in use
  *   GET    /healthcheck  Liveness
  */
 import { UI_HTML } from './ui.js';
 import { snapshot, startJob, stopJob, demoArm, isLive } from './board.js';
+import { options as connectionOptions, setOverride, clearOverride, resolve as resolveConnection } from './connection.js';
 
 var SERVICE = { name: 'canvas-ui', version: '1.0.0' };
 var SIZES = [4, 8, 16];
@@ -110,26 +114,50 @@ export function handle(context, req, res) {
         function (e) { send(res, 400, { error: e.message }); }
       );
 
+    } else if (route === '/connection' && method === 'GET') {
+      p = connectionOptions(context).then(
+        function (r) { send(res, 200, r); },
+        function (e) { send(res, 200, { current: { source: 'none', url: null, error: e.message }, candidates: [] }); }
+      );
+
+    } else if (route === '/connection' && method === 'POST') {
+      var conn = bodyJson(req) || {};
+      p = setOverride(context, conn.url).then(
+        function (r) { send(res, 200, r); },
+        function (e) { send(res, 400, { error: e.message }); }
+      );
+
+    } else if (route === '/connection' && method === 'DELETE') {
+      p = clearOverride(context).then(
+        function (r) { send(res, 200, r); },
+        function (e) { send(res, 400, { error: e.message }); }
+      );
+
     } else if (route === '/config' && method === 'GET') {
-      send(res, 200, {
-        service: SERVICE.name,
-        version: SERVICE.version,
-        mode: isLive(env) ? 'live' : 'demo',
-        board_state_url: isLive(env) ? env.BOARD_STATE_URL : null,
-        grid_sizes: SIZES,
-        max_size: MAX_SIZE
+      p = resolveConnection(context).then(function (conn) {
+        send(res, 200, {
+          service: SERVICE.name,
+          version: SERVICE.version,
+          mode: conn && conn.url && !conn.error ? 'live' : 'demo',
+          connection: conn,
+          grid_sizes: SIZES,
+          max_size: MAX_SIZE
+        });
       });
-      p = Promise.resolve();
 
     } else if (route === '/healthcheck') {
-      send(res, 200, {
-        status: 'ok',
-        service: SERVICE.name,
-        version: SERVICE.version,
-        mode: isLive(env) ? 'live' : 'demo',
-        info: (context && context.info) || null
+      p = resolveConnection(context).then(function (conn) {
+        send(res, 200, {
+          status: 'ok',
+          service: SERVICE.name,
+          version: SERVICE.version,
+          mode: conn && conn.url && !conn.error ? 'live' : 'demo',
+          connection: conn,
+          info: (context && context.info) || null
+        });
+      }, function () {
+        send(res, 200, { status: 'ok', service: SERVICE.name, version: SERVICE.version, mode: 'demo' });
       });
-      p = Promise.resolve();
 
     } else {
       send(res, 404, { code: 404, message: 'Not Found: ' + method + ' ' + route });

@@ -45,7 +45,10 @@
     job: null,            // live build from the mesh, null when idle
     dismissed: false,     // a finished build the user has moved on from
     arms: [],
-    mode: 'unknown',      // 'live' | 'demo' | 'offline'
+    mode: 'unknown',      // 'live' | 'demo' | 'preview' | 'offline'
+    conn: null,           // where board-state is, and where that came from
+    connOpen: false,
+    connBusy: false,
     painting: false,
     poll: null
   };
@@ -281,6 +284,11 @@
     renderTools();
   }
 
+  var SOURCE_LABEL = {
+    manual: 'Entered by hand', env: 'Pinned at deploy time', discovery: 'Found on the mesh',
+    local: 'Detected automatically', none: 'Nothing found'
+  };
+
   function renderMesh() {
     var dot = $('meshDot'), txt = $('meshTxt');
     dot.className = 'dot ' + (S.mode === 'live' ? 'live' : S.mode === 'offline' ? 'off' : 'demo');
@@ -290,11 +298,93 @@
       : 'Mesh unreachable';
     $('mesh').title = S.mode === 'preview'
       ? 'A static preview with no mesh behind it. The arms are simulated in your browser.'
-      : S.mode === 'demo' ? 'BOARD_STATE_URL is not set, so this mim is simulating the build locally.'
-      : S.mode === 'live' ? 'Connected to board-state on the mesh.' : 'Could not reach board-state.';
+      : S.mode === 'live' && S.conn ? 'Connected to board-state (' + (SOURCE_LABEL[S.conn.source] || S.conn.source) + ')'
+      : S.mode === 'demo' ? 'No board-state connected, so this mim is simulating the build. Click to connect one.'
+      : 'Could not reach board-state.';
+    if (S.connOpen) renderConn();
   }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+
+  /* ── connection panel ───────────────────────────────────────────── */
+
+  function openConn() {
+    if (S.mode === 'preview') { toast('This is a static preview, with no mesh behind it.'); return; }
+    S.connOpen = true;
+    $('connPanel').hidden = false;
+    $('mesh').setAttribute('aria-expanded', 'true');
+    renderConn();
+    loadConn();
+    setTimeout(function () { $('connInput').focus(); }, 40);
+  }
+
+  function closeConn() {
+    S.connOpen = false;
+    $('connPanel').hidden = true;
+    $('mesh').setAttribute('aria-expanded', 'false');
+    $('connMsg').hidden = true;
+    $('mesh').focus();
+  }
+
+  function loadConn() {
+    api('/connection').then(function (r) {
+      S.conn = r.current;
+      S.candidates = r.candidates || [];
+      renderConn();
+    }).catch(function () { S.candidates = []; renderConn(); });
+  }
+
+  function renderConn() {
+    var c = S.conn || { source: 'none', url: null };
+    var live = !!(c.url && !c.error);
+    $('connDot').className = 'dot ' + (live ? 'live' : c.error ? 'off' : 'demo');
+    $('connName').textContent = live ? (c.name || 'board-state')
+      : c.error ? 'Not reachable' : 'No board-state connected';
+    $('connVia').textContent = c.error ? c.error : (SOURCE_LABEL[c.source] || 'Simulating the build here');
+    $('connUrl').textContent = c.url || 'Builds are simulated in this mim until one is connected.';
+
+    var list = $('connList');
+    var cands = S.candidates || [];
+    if (!cands.length) {
+      list.innerHTML = '<div class="conn-none">Nothing found automatically. On mimOE a board-state appears here by itself; otherwise enter its address below.</div>';
+    } else {
+      list.innerHTML = cands.map(function (o) {
+        var on = c.url === o.url;
+        return '<button class="conn-opt' + (on ? ' on' : '') + '" data-url="' + esc(o.url) + '"' + (on ? ' disabled' : '') + '>'
+          + '<span class="d"></span><span class="i"><b>' + esc(o.name) + '</b><span>' + esc(o.url) + '</span></span>'
+          + (on ? '<span class="tag">Connected</span>' : '') + '</button>';
+      }).join('');
+    }
+    $('connReset').disabled = S.connBusy || c.source !== 'manual';
+    $('connGo').disabled = S.connBusy;
+    $('connInput').disabled = S.connBusy;
+  }
+
+  function connMsg(text, kind) {
+    var el = $('connMsg');
+    if (!text) { el.hidden = true; return; }
+    el.hidden = false; el.className = 'conn-msg ' + (kind || ''); el.textContent = text;
+  }
+
+  function connectTo(url) {
+    if (!url) { connMsg('Enter the address of a board-state.', 'err'); return; }
+    S.connBusy = true; connMsg('Checking…'); renderConn();
+    api('/connection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) })
+      .then(function () {
+        S.connBusy = false; connMsg('Connected.', 'ok');
+        $('connInput').value = '';
+        poll(); loadConn();
+        setTimeout(function () { if (S.connOpen) closeConn(); toast('Connected to board-state', 'ok'); }, 550);
+      })
+      .catch(function (e) { S.connBusy = false; connMsg(e.message, 'err'); renderConn(); });
+  }
+
+  function resetConn() {
+    S.connBusy = true; connMsg('Looking again…'); renderConn();
+    api('/connection', { method: 'DELETE' })
+      .then(function () { S.connBusy = false; connMsg(null); poll(); loadConn(); toast('Back to automatic'); })
+      .catch(function (e) { S.connBusy = false; connMsg(e.message, 'err'); renderConn(); });
+  }
 
   /* ── toasts ─────────────────────────────────────────────────────── */
 
@@ -325,6 +415,7 @@
   function poll() {
     api('/snapshot').then(function (s) {
       S.mode = s.mode || 'live';
+      S.conn = s.connection || S.conn;
       S.arms = s.arms || [];
       var wasJob = !!S.job;
       var j = s.job && s.job.total ? s.job : null;
@@ -402,6 +493,25 @@
     $('clear').addEventListener('click', function () { dismissFinished(); snapshot(); S.cells = blank(S.size); render(); });
     $('send').addEventListener('click', send);
 
+    $('mesh').addEventListener('click', function (e) {
+      e.stopPropagation();
+      S.connOpen ? closeConn() : openConn();
+    });
+    $('connClose').addEventListener('click', closeConn);
+    $('connPanel').addEventListener('click', function (e) {
+      e.stopPropagation();
+      var opt = e.target.closest('.conn-opt');
+      if (opt && !opt.disabled) connectTo(opt.dataset.url);
+    });
+    $('connGo').addEventListener('click', function () { connectTo($('connInput').value.trim()); });
+    $('connInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); connectTo($('connInput').value.trim()); }
+      connMsg(null);
+    });
+    $('connReset').addEventListener('click', resetConn);
+    document.addEventListener('click', function () { if (S.connOpen) closeConn(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.connOpen) closeConn(); });
+
     $('theme').addEventListener('click', function () {
       var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
@@ -409,7 +519,7 @@
     });
 
     document.addEventListener('keydown', function (e) {
-      if (e.target.tagName === 'INPUT') return;
+      if (e.target.tagName === 'INPUT' || S.connOpen) return;
       var k = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
       if (e.metaKey || e.ctrlKey || busy()) return;
