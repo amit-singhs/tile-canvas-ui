@@ -1,0 +1,4 @@
+package:
+  imageName: canvas-ui
+  imageIndexFilePath: ./build/index.js
+  outputFolder: ./deploy

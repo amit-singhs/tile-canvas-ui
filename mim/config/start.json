@@ -1,0 +1,11 @@
+{
+  "name": "canvas-ui",
+  "image": "canvas-ui-v1",
+  "env": {
+    "MCM.BASE_API_PATH": "/canvas-ui/v1",
+    "MCM.API_ALIAS": "true",
+    "MCM.MAX_EXECUTION_TIME_SEC": "30",
+    "BOARD_STATE_URL": "",
+    "DEMO_ARMS": "2"
+  }
+}

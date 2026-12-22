@@ -1,0 +1,24 @@
+{
+  "name": "tile-canvas-ui-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tile Canvas: the web UI for designing a tile picture and sending it to robot arms on a mimik mimOE mesh.",
+  "type": "module",
+  "workspaces": [
+    "mim"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "npm run build:ui && node dev-server/server.js",
+    "serve": "node dev-server/server.js",
+    "build:ui": "node tools/build-ui.js",
+    "mim:build": "npm run build:ui && npm run build --workspace mim && npm run package --workspace mim",
+    "mim:deploy": "npm run deploy --workspace mim",
+    "test": "npm run build:ui && node --test test/*.test.mjs",
+    "build:preview": "node tools/build-preview.js",
+    "preview": "node tools/build-preview.js && node -e \"const h=require('http'),f=require('fs');h.createServer((q,r)=>{r.writeHead(200,{'Content-Type':'text/html'});r.end(f.readFileSync('preview/index.html'))}).listen(8100,()=>console.log('\\n  Static preview: http://localhost:8100/\\n'))\""
+  },
+  "license": "MIT"
+}
