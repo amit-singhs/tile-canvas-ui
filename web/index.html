@@ -7,6 +7,11 @@
 <title>Tile Canvas</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312A594'/%3E%3Crect x='7' y='7' width='7' height='7' rx='2' fill='%23fff'/%3E%3Crect x='18' y='7' width='7' height='7' rx='2' fill='%23fff' opacity='.55'/%3E%3Crect x='7' y='18' width='7' height='7' rx='2' fill='%23fff' opacity='.55'/%3E%3Crect x='18' y='18' width='7' height='7' rx='2' fill='%23fff'/%3E%3C/svg%3E">
 <style>
+/* The hidden attribute must always win. A class that sets display (the
+   empty-state card used display:flex) silently overrides the browser's own
+   [hidden]{display:none}, so the card showed on top of working arms. */
+[hidden]{display:none!important}
+
 /* ─────────────────────────────  tokens  ───────────────────────────── */
 :root{
   --accent:#12A594; --accent-soft:rgba(18,165,148,.14); --accent-line:rgba(18,165,148,.38);
@@ -44,7 +49,9 @@ button{background:none;border:0;cursor:pointer}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* ─────────────────────────────  chrome  ───────────────────────────── */
-.app{max-width:1240px;margin:0 auto;padding:22px 24px 48px;display:flex;flex-direction:column;min-height:100%}
+.app{max-width:1240px;margin:0 auto;padding:22px 24px 48px;display:flex;flex-direction:column;min-height:100%;
+  transition:max-width var(--slow,.32s) ease}
+.app.watching{max-width:min(1760px,calc(100vw - 48px))}
 header{display:flex;align-items:center;gap:14px;margin-bottom:22px}
 .brand{display:flex;align-items:center;gap:11px;min-width:0}
 .brand .mark{width:34px;height:34px;flex:none;border-radius:9px;box-shadow:0 4px 14px -4px rgba(18,165,148,.6)}
@@ -142,17 +149,29 @@ html[data-theme=light] .brand .l-dark{display:none}
 /* ─────────────────────────────  layout  ───────────────────────────── */
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:18px;align-items:start}
 @media(max-width:940px){.grid{grid-template-columns:minmax(0,1fr)}}
+.app.watching .grid{grid-template-columns:minmax(0,1fr)}
+.app.watching .side{display:none}
 .card{
   background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);
   box-shadow:var(--shadow);overflow:hidden
 }
 .card-h{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line-soft)}
+.bench-sum{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--tx-3)}
+.bench-sum b{color:var(--tx);font-weight:500;font-variant-numeric:tabular-nums}
+.bench-sheet{margin-top:10px;border-top:1px solid var(--line-soft);padding-top:8px}
+.bench-sheet summary{cursor:pointer;font-size:12px;color:var(--tx-2);list-style:none;display:flex;align-items:center;gap:6px}
+.bench-sheet summary::-webkit-details-marker{display:none}
+.bench-sheet summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform var(--fast)}
+.bench-sheet[open] summary::before{transform:rotate(45deg)}
+.bench-sheet ol{margin:8px 0 0 16px;display:grid;gap:6px;font-size:11.5px;line-height:1.5;color:var(--tx-2)}
+#sizes button[disabled]{opacity:.38;cursor:not-allowed}
 .card-h h2{font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--tx-3)}
 .card-b{padding:16px}
 .side{display:flex;flex-direction:column;gap:18px}
 
 /* ─────────────────────────────  canvas  ───────────────────────────── */
 .stage{padding:22px;display:flex;flex-direction:column;align-items:center;gap:18px}
+.app.watching .stage{padding:16px}
 .board-wrap{position:relative;width:100%;max-width:520px;aspect-ratio:1}
 .board{
   position:absolute;inset:0;display:grid;gap:clamp(3px,.9%,7px);padding:clamp(6px,1.6%,12px);
@@ -175,6 +194,7 @@ html[data-theme=light] .brand .l-dark{display:none}
   content:"";position:absolute;inset:0;border-radius:inherit;
   box-shadow:inset 0 0 0 1.5px currentColor;opacity:.75
 }
+.cell.waiting{opacity:.55;outline:2px dashed var(--accent);outline-offset:-3px}
 .cell.claimed{opacity:.45;animation:breathe 1.5s var(--ease) infinite}
 @keyframes breathe{0%,100%{opacity:.3}50%{opacity:.68}}
 .cell.placed{animation:drop .3s var(--ease)}
@@ -191,6 +211,28 @@ html[data-theme=light] .brand .l-dark{display:none}
 .tool:disabled{opacity:.35;cursor:not-allowed}
 .sep{width:1px;height:20px;background:var(--line);margin:0 3px}
 
+.tabs{display:inline-flex;padding:3px;gap:2px;background:var(--panel-2);border:1px solid var(--line);border-radius:11px}
+.tabs button{height:26px;padding:0 14px;border-radius:8px;font-size:12.5px;color:var(--tx-3);transition:all var(--fast)}
+.tabs button[aria-selected=true]{background:var(--raised);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.table-wrap{position:relative;width:100%;max-width:none;height:clamp(420px,72vh,980px);
+  border-radius:var(--r-xl);background:var(--panel-2);border:1px solid var(--line);overflow:hidden}
+.table-wrap canvas{width:100%;height:100%;display:block;cursor:grab}
+.table-wrap canvas:active{cursor:grabbing}
+.view-reset{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:9px;
+  border:1px solid var(--line);background:var(--panel);color:var(--tx-2);display:grid;place-items:center;
+  transition:all var(--fast);z-index:2}
+.view-reset:hover{color:var(--tx);border-color:var(--line-strong)}
+.view-reset svg{width:14px;height:14px}
+.view-hint{position:absolute;left:12px;bottom:10px;font-size:10.5px;color:var(--tx-3);
+  pointer-events:none;transition:opacity .5s var(--ease)}
+.view-hint.gone{opacity:0}
+.table-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:24px;pointer-events:none}
+.table-empty>*{pointer-events:auto}
+.table-empty b,.table-empty span{display:block;max-width:34ch}
+.table-empty b{padding:10px 16px 4px;background:var(--panel-2);border:1px solid var(--line);border-bottom:0;border-radius:12px 12px 0 0}
+.table-empty span{padding:0 16px 11px;background:var(--panel-2);border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;box-shadow:0 10px 28px rgba(0,0,0,.42)}
+.table-empty b{font-size:13.5px;font-weight:500}
+.table-empty span{font-size:12px;color:var(--tx-3)}
 .sizes{display:inline-flex;padding:3px;gap:2px;background:var(--panel-2);border:1px solid var(--line);border-radius:11px}
 .sizes button{
   height:26px;padding:0 12px;border-radius:8px;font-size:12px;color:var(--tx-3);
@@ -324,12 +366,26 @@ kbd{
     <!-- ───── canvas ───── -->
     <main class="card">
       <div class="card-h">
-        <h2 id="stageTitle">Design</h2>
+        <div class="tabs" id="tabs" role="tablist">
+          <button role="tab" data-view="design" aria-selected="true">Design</button>
+          <button role="tab" data-view="table" aria-selected="false">Table</button>
+        </div>
         <div class="spacer"></div>
         <div class="sizes" id="sizes" role="group" aria-label="Grid size"></div>
       </div>
       <div class="stage">
-        <div class="board-wrap"><div class="board" id="board" role="application" aria-label="Tile grid"></div></div>
+        <div class="board-wrap" id="designWrap"><div class="board" id="board" role="application" aria-label="Tile grid"></div></div>
+        <div class="table-wrap" id="tableWrap" hidden>
+          <canvas id="tableCanvas" aria-label="The bench, with the arms building the design"></canvas>
+          <button class="view-reset" id="viewReset" title="Reset the view">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4"/><path d="M3 4v5h5"/></svg>
+          </button>
+          <div class="view-hint" id="viewHint">Drag to orbit · scroll to zoom</div>
+          <div class="table-empty" id="tableEmpty" hidden>
+            <b>No arms on the mesh</b>
+            <span>Start an arm agent and it appears here.</span>
+          </div>
+        </div>
         <div class="tools" id="tools">
           <button class="tool" data-tool="paint" aria-pressed="true" title="Paint (B)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7-9-9-7 7 9 9z"/><path d="M5 21h14"/></svg>Paint</button>
           <button class="tool" data-tool="fill" aria-pressed="false" title="Fill area (G)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l7-7 9 9-7 7a2 2 0 0 1-3 0l-6-6a2 2 0 0 1 0-3z"/><path d="M20 16c0 1.7 1 2.5 1 4a1.5 1.5 0 0 1-3 0c0-1.5 1-2.3 2-4z"/></svg>Fill</button>
@@ -354,6 +410,17 @@ kbd{
       <section class="card" id="presetCard">
         <div class="card-h"><h2>Presets</h2></div>
         <div class="card-b"><div class="presets" id="presets"></div></div>
+      </section>
+
+      <section class="card" id="benchCard">
+        <div class="card-h"><h2>Bench</h2><div class="spacer"></div><span class="arm-n" id="benchN">2 arms</span></div>
+        <div class="card-b">
+          <div class="bench-sum" id="benchSum"></div>
+          <details class="bench-sheet">
+            <summary>Setup sheet</summary>
+            <ol id="benchSteps"></ol>
+          </details>
+        </div>
       </section>
 
       <section class="card">
@@ -384,5 +451,6 @@ kbd{
 </div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
+<script type="module" src="view3d.js"></script>
 </body>
 </html>

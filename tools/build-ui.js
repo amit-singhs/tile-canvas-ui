@@ -1,16 +1,20 @@
 #!/usr/bin/env node
 /**
- * Inline web/ into mim/src/ui.js.
+ * Build the page the mim serves.
  *
- * A mim is a single JavaScript bundle, so the web app has to travel inside it
- * as a string. This folds web/app.js, and the brand logo if one is present,
- * into web/index.html and writes the result out as an ES module exporting one
- * constant. Nothing is ever fetched at runtime: the mesh is expected to work
- * with no internet.
+ * Two outputs:
+ *   mim/src/ui.js      the HTML, with the logo and every classic script inlined
+ *   mim/src/assets.js  the ES modules and the vendored Three.js, as a map of
+ *                      path -> source, which the mim serves at /vendor/... and
+ *                      /scene.js and so on
  *
- * Run it with `npm run build:ui` (the mim build does it automatically).
+ * The modules are not inlined into the HTML because an ES module has to be
+ * fetched from a URL to be imported. Serving them from the mim keeps the whole
+ * thing offline, which is the point: the mesh has no internet, so nothing may
+ * come from a CDN.
  */
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,47 +22,45 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'web');
 const assets = path.join(webDir, 'assets');
 
-/**
- * The mimik logo, from web/assets/. Two files, already sized for the header:
- *   logo.png       dark wordmark, for the light theme
- *   logo-dark.png  light wordmark, for the dark theme (optional)
- * They are inlined as data URIs so nothing is fetched at runtime.
- */
-function dataUri(file) {
-  const ext = path.extname(file).slice(1).toLowerCase();
-  if (ext === 'svg') {
-    const body = fs.readFileSync(file, 'utf8').replace(/<\?xml[\s\S]*?\?>/g, '').trim();
-    return 'data:image/svg+xml;base64,' + Buffer.from(body).toString('base64');
-  }
-  const mime = ext === 'jpg' ? 'jpeg' : ext;
-  return `data:image/${mime};base64,` + fs.readFileSync(file).toString('base64');
-}
-
-function findAsset(stem) {
-  for (const ext of ['svg', 'png', 'webp', 'jpg']) {
-    const f = path.join(assets, `${stem}.${ext}`);
-    if (fs.existsSync(f)) return f;
-  }
-  return null;
-}
+/** The ES modules the page imports, served as files rather than inlined. */
+const MODULES = [
+  'view3d.js',
+  'scene.js',
+  'so101-arm.js',            // the SO-101 from its URDF
+  'so101-geometry.js',       // its meshes and joint tree, generated
+  'vendor/three.module.js',
+  'vendor/OrbitControls.js',
+  'vendor/RoomEnvironment.js',
+  'vendor/BufferGeometryUtils.js',
+];
 
 export function brandLogo() {
-  const light = findAsset('logo');
+  const svg = path.join(assets, 'logo.svg');
+  const find = (stem) => ['svg', 'png', 'webp', 'jpg']
+    .map((e) => path.join(assets, `${stem}.${e}`)).find((f) => fs.existsSync(f));
+  const dataUri = (file) => {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    if (ext === 'svg') {
+      const body = fs.readFileSync(file, 'utf8').replace(/<\?xml[\s\S]*?\?>/g, '').trim();
+      return 'data:image/svg+xml;base64,' + Buffer.from(body).toString('base64');
+    }
+    return `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,`
+      + fs.readFileSync(file).toString('base64');
+  };
+
+  const light = find('logo');
   if (!light) return { html: '', from: null };
-  const dark = findAsset('logo-dark');
+  const dark = find('logo-dark');
   const img = (file, cls) => `<img class="${cls}" src="${dataUri(file)}" alt="mimik">`;
-  const inner = dark
-    ? img(light, 'l-light') + img(dark, 'l-dark')
-    : img(light, 'l-light l-dark');
   return {
-    html: `<span class="logo">${inner}</span><span class="rule"></span>`,
+    html: `<span class="logo">${dark ? img(light, 'l-light') + img(dark, 'l-dark')
+                                     : img(light, 'l-light l-dark')}</span><span class="rule"></span>`,
     from: path.basename(light) + (dark ? ' + ' + path.basename(dark) : ' (no dark variant)'),
   };
 }
 
 export function buildHtml() {
   let html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
-  const js = fs.readFileSync(path.join(webDir, 'app.js'), 'utf8');
 
   const logo = brandLogo();
   html = html.replace('<!--BRAND_LOGO-->', () => logo.html);
@@ -68,23 +70,74 @@ export function buildHtml() {
     html = html.replace('</style>', () => fs.readFileSync(css, 'utf8').trim() + '\n</style>');
   }
 
-  html = html.replace('<script src="app.js"></script>', () => `<script>\n${js}\n</script>`);
+  // classic scripts are inlined; module scripts stay as references, because an
+  // import needs a real URL
+  html = html.replace(/<script src="([^"]+)"><\/script>/g, (_m, file) => {
+    const src = fs.readFileSync(path.join(webDir, file), 'utf8');
+    return `<script>\n${src}\n</script>`;
+  });
 
+  const stray = html.match(/<script src="[^"]+">/g);
+  if (stray) {
+    console.error('A classic script was not inlined:\n  ' + stray.join('\n  '));
+    process.exit(1);
+  }
   const external = html.match(/(?:src|href)="(?:https?:)?\/\/[^"]+"/g);
   if (external) {
-    console.error('External resources are not allowed (the mesh runs offline):\n  ' + external.join('\n  '));
+    console.error('External resources are not allowed (the mesh runs offline):\n  '
+      + external.join('\n  '));
     process.exit(1);
   }
   return { html, logo };
 }
 
+export function buildAssets() {
+  const out = {};
+  for (const rel of MODULES) {
+    const file = path.join(webDir, rel);
+    if (!fs.existsSync(file)) {
+      console.error(`Missing module: web/${rel}`);
+      process.exit(1);
+    }
+    let src = fs.readFileSync(file, 'utf8');
+    if (/from\s+['"]three['"]/.test(src)) {
+      console.error(`web/${rel} still imports three by bare name; it must import ./three.module.js`);
+      process.exit(1);
+    }
+    out[rel] = src;
+  }
+  return out;
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const out = path.join(root, 'mim', 'src', 'ui.js');
-  const { html, logo } = buildHtml();
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out,
-    '/* Generated by tools/build-ui.js from web/. Do not edit: edit web/ and rebuild. */\n'
+  const { html: rawHtml, logo } = buildHtml();
+  const bundle = buildAssets();
+
+  // Stamp the build into every module reference, so a browser (or anything
+  // between it and the mim) cannot serve yesterday's code for today's build.
+  // Without this, a rebuilt fix looked like no fix at all.
+  const stamp = createHash('sha256')
+    .update(Object.keys(bundle).sort().map((k) => k + bundle[k]).join('\0'))
+    .digest('hex').slice(0, 10);
+  const html = rawHtml
+    .replace(/(<script type="module" src=")([^"?]+)(")/g, `$1$2?v=${stamp}$3`);
+  for (const rel of Object.keys(bundle)) {
+    bundle[rel] = bundle[rel].replace(
+      /(\bfrom\s+['"])(\.\/[^'"?]+\.js)(['"])/g, `$1$2?v=${stamp}$3`);
+  }
+  console.log(`build      ${stamp}`);
+
+  fs.writeFileSync(path.join(root, 'mim', 'src', 'ui.js'),
+    '/* Generated by tools/build-ui.js from web/. Edit web/ and rebuild. */\n'
     + 'export var UI_HTML = ' + JSON.stringify(html) + ';\n');
-  console.log(`ui.js  ${(html.length / 1024).toFixed(1)} kB inlined from web/`
-    + (logo.from ? `  (logo: ${logo.from})` : '  (no brand logo: see web/assets/README.md)'));
+
+  fs.writeFileSync(path.join(root, 'mim', 'src', 'assets.js'),
+    '/* Generated by tools/build-ui.js from web/. The ES modules the page imports,\n'
+    + '   served by the mim so nothing is fetched from the internet. */\n'
+    + 'export var ASSETS = ' + JSON.stringify(bundle) + ';\n');
+
+  const total = Object.values(bundle).reduce((n, s) => n + s.length, 0);
+  console.log(`ui.js      ${(html.length / 1024).toFixed(1)} kB`
+    + (logo.from ? `  (logo: ${logo.from})` : '  (no brand logo)'));
+  console.log(`assets.js  ${(total / 1024).toFixed(1)} kB in ${Object.keys(bundle).length} modules`);
 }

@@ -5,7 +5,8 @@
  * server to start: deploying the mim is starting it.
  *
  * Routes (relative to the mim base path, e.g. /api/canvas-ui/v1):
- *   GET    /             The Tile Canvas web app (a single self-contained page)
+ *   GET    /             The Tile Canvas web app
+ *   GET    /scene.js …    The page's ES modules and the vendored Three.js
  *   GET    /snapshot     Combined view for the UI: mode, current job, arms
  *   POST   /job          Send a design to the mesh   { size, cells[] }
  *   DELETE /job          Stop the current build
@@ -17,6 +18,7 @@
  *   GET    /healthcheck  Liveness
  */
 import { UI_HTML } from './ui.js';
+import { ASSETS } from './assets.js';
 import { snapshot, startJob, stopJob, demoArm, isLive } from './board.js';
 import { options as connectionOptions, setOverride, clearOverride, resolve as resolveConnection } from './connection.js';
 
@@ -33,7 +35,16 @@ function send(res, status, body, contentType) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    if (contentType && contentType.indexOf('text/html') === 0) res.setHeader('Cache-Control', 'no-cache');
+    // The page and its modules must never be served from the browser's cache.
+    // They were, and it meant every rebuild looked like it had changed nothing:
+    // a fix would land on disk, the server would have it, and the browser would
+    // keep running the copy it fetched the first time.
+    if (contentType && (contentType.indexOf('text/html') === 0
+                     || contentType.indexOf('javascript') >= 0)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
   }
   if (body === undefined || body === null) { res.end(''); return; }
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
@@ -86,6 +97,12 @@ export function handle(context, req, res) {
       send(res, 200, UI_HTML, 'text/html; charset=utf-8');
       p = Promise.resolve();
 
+    } else if (method === 'GET' && Object.prototype.hasOwnProperty.call(ASSETS, route.slice(1))) {
+      // The page's ES modules, Three.js among them. Served from here rather
+      // than a CDN: the mesh is expected to work with no internet.
+      send(res, 200, ASSETS[route.slice(1)], 'application/javascript; charset=utf-8');
+      p = Promise.resolve();
+
     } else if (route === '/snapshot' && method === 'GET') {
       p = snapshot(context).then(
         function (s) { send(res, 200, s); },
@@ -98,7 +115,10 @@ export function handle(context, req, res) {
       catch (e) { send(res, 400, { error: e.message }); return Promise.resolve(); }
       p = startJob(context, design).then(
         function () { send(res, 202, { ok: true, size: design.size }); },
-        function (e) { send(res, 502, { error: 'board-state did not accept the design: ' + e.message }); }
+        function (e) {
+          if (e && e.refused) send(res, 422, { error: e.message });
+          else send(res, 502, { error: 'board-state did not accept the design: ' + (e && e.message) });
+        }
       );
 
     } else if (route === '/job' && method === 'DELETE') {

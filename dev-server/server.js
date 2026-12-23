@@ -30,7 +30,10 @@ function parseArgs(argv) {
 const opts = parseArgs(process.argv.slice(2));
 const dataDir = path.join(root, '.data');
 const storageFile = path.join(dataDir, `canvas-${opts.port}.json`);
-if (opts.fresh) { try { fs.unlinkSync(storageFile); } catch { /* nothing to clear */ } }
+if (opts.fresh) { try { fs.unlinkSync(storageFile); } catch {
+    // where a file cannot be deleted, empty it instead
+    try { if (fs.existsSync(storageFile)) fs.writeFileSync(storageFile, '{}'); } catch { /* nothing to clear */ }
+  } }
 
 const uiFile = path.join(root, 'mim', 'src', 'ui.js');
 if (!fs.existsSync(uiFile)) {
@@ -58,9 +61,17 @@ const server = http.createServer(async (req, res) => {
   let url = req.url;
   if (!url.startsWith(API_PREFIX)) url = API_PREFIX + (url === '/' ? '' : url);
 
-  const out = await invokeMim(handler, context, { method: req.method, url, headers: req.headers, body });
-  res.writeHead(out.status, out.headers);
-  res.end(out.body);
+  // An exception here used to reject this handler's promise and leave the
+  // request hanging, so a failure inside the mim looked like a dead button.
+  try {
+    const out = await invokeMim(handler, context, { method: req.method, url, headers: req.headers, body });
+    res.writeHead(out.status, out.headers);
+    res.end(out.body);
+  } catch (err) {
+    console.error(`\n  ${req.method} ${req.url} failed:\n${(err && err.stack) || err}\n`);
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: (err && err.message) || 'the mim threw' }));
+  }
 });
 
 server.listen(opts.port, () => {

@@ -62,6 +62,9 @@ export function probe(context, url) {
     context.http.request({
       url: target + '/healthcheck',
       type: 'GET',
+      // a probe is the one call that must always come back: it is what decides
+      // whether anything else is worth trying
+      timeout: 2000,
       headers: { Accept: 'application/json' },
       success: function (r) {
         var body = null;

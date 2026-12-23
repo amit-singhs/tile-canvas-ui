@@ -43,7 +43,13 @@ export function createHttpClient() {
         body = JSON.stringify(body);
         if (!headers['Content-Type'] && !headers['content-type']) headers['Content-Type'] = 'application/json';
       }
-      fetch(opts.url, { method: opts.type || 'GET', headers, body })
+      // mimOE's client takes a timeout; honour it here too, so a host that
+      // has gone away fails fast instead of hanging the whole page.
+      const ms = Number(opts.timeout) || 8000;
+      const ctl = new AbortController();
+      const timer = setTimeout(function () { ctl.abort(); }, ms);
+      const done = function () { clearTimeout(timer); };
+      fetch(opts.url, { method: opts.type || 'GET', headers, body, signal: ctl.signal })
         .then(async (resp) => {
           if (opts.mode === 'stream') {
             const reader = resp.body.getReader();
@@ -57,10 +63,11 @@ export function createHttpClient() {
             return;
           }
           const text = await resp.text();
+          done();
           if (resp.status >= 400 && opts.error) opts.error({ statusCode: resp.status, message: text, content: text });
           else opts.success && opts.success({ data: text, statusCode: resp.status });
         })
-        .catch((err) => opts.error && opts.error(err));
+        .catch((err) => { done(); opts.error && opts.error(err); });
     },
   };
 }

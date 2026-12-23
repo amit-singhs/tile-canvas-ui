@@ -23,21 +23,26 @@
     { id: 8, name: 'Pink',   hex: '#E93D82' },
     { id: 9, name: 'White',  hex: '#E8EAED' }
   ];
-  var SIZES = [4, 8, 16];
+  // Grid sizes come from the bench: the SO-101's reach decides the largest
+  // board a given number of arms can build (board-state's bench sheet). Until
+  // a bench has answered, these are the two-arm bench's.
+  var BENCH_FALLBACK = { arms: 4, max_size: 7, largest_any_bench: 7,
+                         grids: [{ size: 3, arms: 2 }, { size: 4, arms: 2 }, { size: 5, arms: 2 },
+                                 { size: 6, arms: 4 }, { size: 7, arms: 4 }] };
 
   var PRESETS = {
-    Smiley:  ['........', '..3..3..', '..3..3..', '........', '.3....3.', '..3333..', '........', '........'],
-    Heart:   ['........', '.11..11.', '1111111.', '1111111.', '.11111..', '..111...', '...1....', '........'],
-    Invader: ['..5..5..', '...55...', '..5555..', '.55..55.', '5555555.', '5.5555.5', '5.5..5.5', '..55.55.'],
-    Check:   ['6.6.6.6.', '.6.6.6.6', '6.6.6.6.', '.6.6.6.6', '6.6.6.6.', '.6.6.6.6', '6.6.6.6.', '.6.6.6.6'],
-    Arrow:   ['...44...', '..4444..', '.444444.', '44444444', '...44...', '...44...', '...44...', '........'],
-    Bars:    ['11111111', '22222222', '33333333', '44444444', '55555555', '66666666', '77777777', '88888888']
+    Smiley:  ['......', '.3..3.', '.3..3.', '......', '3....3', '.3333.'],
+    Heart:   ['.1..1.', '111111', '111111', '.1111.', '..11..', '......'],
+    Invader: ['.5..5.', '..55..', '.5555.', '55..55', '555555', '5.55.5'],
+    Check:   ['6.6.6.', '.6.6.6', '6.6.6.', '.6.6.6', '6.6.6.', '.6.6.6'],
+    Arrow:   ['..44..', '.4444.', '444444', '..44..', '..44..', '..44..'],
+    Bars:    ['111111', '222222', '333333', '444444', '555555', '666666']
   };
 
   /* ── state ──────────────────────────────────────────────────────── */
 
   var S = {
-    size: 8,
+    size: 6,
     cells: [],            // design being edited: palette ids, 0 = empty
     tool: 'paint',
     colour: 5,
@@ -46,6 +51,8 @@
     dismissed: false,     // a finished build the user has moved on from
     arms: [],
     mode: 'unknown',      // 'live' | 'demo' | 'preview' | 'offline'
+    view: 'design',       // 'design' | 'table'
+    snapshot: null,       // the last payload, for the table view to draw
     conn: null,           // where board-state is, and where that came from
     connOpen: false,
     connBusy: false,
@@ -66,16 +73,26 @@
 
   function blank(n) { var a = []; for (var i = 0; i < n * n; i++) a.push(0); return a; }
 
-  function setSize(n, keep) {
+  /**
+   * Change the grid. The design always follows, so S.size and S.cells cannot
+   * drift apart — a mismatch is rejected by board-state and reads to the user
+   * as an inexplicable error about cell counts.
+   */
+  function resizeTo(n, keep) {
     var old = S.cells, oldN = S.size;
     S.size = n;
     S.cells = blank(n);
-    if (keep) {                                  // keep the top-left overlap
+    if (keep && old && old.length === oldN * oldN) {   // keep the top-left overlap
       var m = Math.min(n, oldN);
       for (var r = 0; r < m; r++) for (var c = 0; c < m; c++) S.cells[r * n + c] = old[r * oldN + c];
     }
     buildBoard();
     renderSizes();
+    return S.cells;
+  }
+
+  function setSize(n, keep) {
+    resizeTo(n, keep);
     renderPresets();
     render();
   }
@@ -178,6 +195,7 @@
     el.style.color = h || '';
     el.className = 'cell'
       + (live && live.status === 'pending' ? ' pending' : '')
+      + (live && live.waiting ? ' waiting' : '')
       + (live && live.status === 'claimed' ? ' claimed' : '')
       + (live && live.status === 'placed' ? ' placed' : '')
       + (pop && h ? ' pop' : '');
@@ -191,10 +209,35 @@
     renderActions();
   }
 
+  function bench() { return (S.snapshot && S.snapshot.bench) || BENCH_FALLBACK; }
+
   function renderSizes() {
-    $('sizes').innerHTML = SIZES.map(function (n) {
-      return '<button data-n="' + n + '" aria-pressed="' + (n === S.size) + '">' + n + '×' + n + '</button>';
+    var b = bench();
+    var key = b.arms + ':' + b.max_size + ':' + S.size;
+    if (S._sizesKey === key) return;
+    S._sizesKey = key;
+    $('sizes').innerHTML = (b.grids || []).filter(function (g) { return g.size >= 3; }).map(function (g) {
+      var n = g.size, can = n <= b.max_size;
+      var why = can ? (g.arms ? ' title="Finishes with ' + g.arms + (g.arms === 1 ? ' arm' : ' arms') + '"' : '')
+                    : ' disabled title="Beyond the reach of this bench"';
+      return '<button data-n="' + n + '" aria-pressed="' + (n === S.size) + '"' + why + '>' + n + '×' + n + '</button>';
     }).join('');
+  }
+
+  function renderBench() {
+    var b = bench(), el = $('benchCard');
+    if (!el) return;
+    var key = JSON.stringify([b.arms, b.arms_present, b.max_size, b.table_m, b.steps]);
+    if (S._benchKey === key) return;
+    S._benchKey = key;
+    $('benchN').textContent = (b.arms_present !== undefined ? b.arms_present + ' of ' : '') + b.arms + ' arms';
+    var t = b.table_m ? Math.round(b.table_m[0] * 1000) + ' × ' + Math.round(b.table_m[1] * 1000) + ' mm' : '—';
+    $('benchSum').innerHTML = '<span>Largest grid <b>' + b.max_size + '×' + b.max_size + '</b></span>'
+      + '<span>Table <b>' + t + '</b></span>'
+      + (b.pitch_m ? '<span>Tile pitch <b>' + Math.round(b.pitch_m * 1000) + ' mm</b></span>' : '');
+    $('benchSteps').innerHTML = (b.steps || []).map(function (st) {
+      return '<li>' + st.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</li>';
+    }).join('') || '<li>Connect to board-state to see where each arm and tray goes.</li>';
   }
 
   function renderPalette() {
@@ -265,8 +308,16 @@
       btn.className = 'send stop';
       txt.textContent = 'Stop build';
       btn.disabled = false;
-      hint.innerHTML = 'Building on ' + (S.arms.filter(function (a) { return a.status !== 'down'; }).length)
-        + ' arm(s). Close this page and the build carries on.';
+      var up = S.arms.filter(function (a) { return a.status !== 'down' && !a.standby; }).length;
+      var waiting = S.job.waiting || 0;
+      var room = Math.max(0, (bench().layout ? bench().layout.length : 4) - S.arms.filter(function (a) { return !a.standby; }).length);
+      hint.innerHTML = 'Building on ' + up + (up === 1 ? ' arm' : ' arms') + '. '
+        + (waiting && room
+            ? '<b>' + waiting + (waiting === 1 ? ' tile waits' : ' tiles wait') + '</b> for another arm \u2014 add one (room for '
+              + room + ' more) and it joins in.'
+            : waiting
+              ? '<b>' + waiting + (waiting === 1 ? ' tile waits' : ' tiles wait') + '</b> for an arm that is down to come back.'
+              : 'Close this page and the build carries on.');
     } else {
       prog.hidden = !(S.job && S.job.done);
       if (S.job && S.job.done) {
@@ -305,6 +356,59 @@
   }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+
+  /* ── the table view ─────────────────────────────────────────────── */
+
+  function setView(view) {
+    S.view = view;
+    document.querySelectorAll('#tabs button').forEach(function (b) {
+      b.setAttribute('aria-selected', String(b.dataset.view === view));
+    });
+    $('designWrap').hidden = view !== 'design';
+    $('tableWrap').hidden = view !== 'table';
+    $('sizes').style.visibility = view === 'design' ? '' : 'hidden';
+    // give the page over to the bench while it is being watched
+    document.querySelector('.app').classList.toggle('watching', view === 'table');
+    if (view === 'table') drawTable();
+  }
+
+  function themeOf() {
+    var css = getComputedStyle(document.documentElement);
+    var get = function (n, fallback) { return (css.getPropertyValue(n) || '').trim() || fallback; };
+    return {
+      table: get('--panel', '#111317'),
+      tableEdge: get('--line', '#23272E'),
+      plate: get('--panel-2', '#171A1F'),
+      plateEdge: get('--line-strong', '#2E343C'),
+      text: get('--tx-2', '#9BA3AE'),
+      danger: get('--danger', '#E5484D'),
+      font: get('--font', 'sans-serif')
+    };
+  }
+
+  // The 3D view lives in its own module and registers itself here once Three.js
+  // has loaded. Until then, and if WebGL is unavailable, the panel just says so.
+  function drawTable() {
+    if (S.view !== 'table') return;
+    var arms = (S.snapshot && S.snapshot.arms) || [];
+    $('tableEmpty').hidden = arms.length > 0 || !!S.view3dError;
+    if (window.TableView3D && window.TableView3D.update) {
+      try { window.TableView3D.update(S.snapshot || {}); } catch (e) { /* keep the UI alive */ }
+    }
+  }
+
+  // the 3D module needs the palette, and tells us when it is ready or broken
+  window.__tableBridge = {
+    colourOf: function (id) { return hex(id) || '#888888'; },
+    onReady: function () { S.view3dError = null; drawTable(); },
+    onError: function (msg) {
+      S.view3dError = msg;
+      $('tableEmpty').hidden = false;
+      $('tableEmpty').innerHTML = '<b>3D view unavailable</b><span>' + esc(msg) + '</span>';
+    },
+    current: function () { return S.snapshot; },
+    isActive: function () { return S.view === 'table'; }
+  };
 
   /* ── connection panel ───────────────────────────────────────────── */
 
@@ -416,16 +520,33 @@
     api('/snapshot').then(function (s) {
       S.mode = s.mode || 'live';
       S.conn = s.connection || S.conn;
+      S.snapshot = s;
       S.arms = s.arms || [];
       var wasJob = !!S.job;
       var j = s.job && s.job.total ? s.job : null;
       if (j && !j.done) S.dismissed = false;
       if (j && j.done && S.dismissed) j = null;      // finished and moved on
       S.job = j;
-      if (S.job && S.job.size && S.job.size !== S.size) { S.size = S.job.size; buildBoard(); renderSizes(); }
+      if (S.job && S.job.size && S.job.size !== S.size) {
+        // Following a build onto a different grid: resize the design too, or
+        // the editor ends up with a grid of one size and cells of another.
+        resizeTo(S.job.size, true);
+      }
       if (wasJob && S.job && S.job.done && !S._announced) { S._announced = true; toast('Design complete', 'ok'); }
+      if (S.job && !S.job.done && S.job.waiting && S.job.claimed === 0
+          && S.job.placed + S.job.waiting + (S.job.blocked || 0) >= S.job.total) {
+        if (!S._waitSaid) {
+          S._waitSaid = true;
+          toast('The arms on the bench have done all they can reach. ' + S.job.waiting
+                + (S.job.waiting === 1 ? ' tile needs' : ' tiles need') + ' another arm \u2014 add one to finish.', 'err');
+        }
+      } else S._waitSaid = false;
       if (!S.job) S._announced = false;
-      renderMesh(); renderArms(); render();
+      // a bench with fewer arms can no longer build the grid being drawn
+      var b = bench();
+      if (!S.job && S.size > b.max_size) { resizeTo(b.max_size, true); S._sizesKey = null; }
+      renderSizes(); renderBench();
+      renderMesh(); renderArms(); render(); drawTable();
     }).catch(function () {
       S.mode = 'offline'; S.arms = []; renderMesh(); renderArms();
     });
@@ -438,10 +559,27 @@
       return;
     }
     if (S.job && S.job.done) { dismissFinished(); return; }
+    if (S.cells.length !== S.size * S.size) {
+      // Should be impossible now, but a wrong payload here is baffling to a
+      // user, so repair it rather than letting the server reject it.
+      resizeTo(S.size, false);
+      render();
+      toast('The grid got out of step, so it was reset. Draw again.', 'err');
+      return;
+    }
     var body = JSON.stringify({ size: S.size, cells: S.cells });
     $('send').disabled = true;
     api('/job', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body })
-      .then(function () { S.dismissed = false; toast('Sent to the mesh', 'ok'); poll(); })
+      .then(function () {
+        S.dismissed = false;
+        toast('Sent to the mesh', 'ok');
+        // Always show the bench: the build is the thing the viewer just asked
+        // for. This used to be conditional on already knowing about an arm,
+        // so a slow or degraded mesh left the design on screen and the click
+        // looking like it had done nothing.
+        setView('table');
+        poll();
+      })
       .catch(function (e) { toast(e.message, 'err'); $('send').disabled = false; });
   }
 
@@ -469,8 +607,8 @@
     board.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
     $('sizes').addEventListener('click', function (e) {
-      var b = e.target.closest('button'); if (!b || busy()) return;
-      dismissFinished(); snapshot(); setSize(+b.dataset.n, true);
+      var b = e.target.closest('button'); if (!b || b.disabled || busy()) return;
+      dismissFinished(); snapshot(); setSize(+b.dataset.n, true); S._sizesKey = null; renderSizes();
     });
 
     $('swatches').addEventListener('click', function (e) {
@@ -492,6 +630,19 @@
     $('shuffle').addEventListener('click', function () { dismissFinished(); randomise(); });
     $('clear').addEventListener('click', function () { dismissFinished(); snapshot(); S.cells = blank(S.size); render(); });
     $('send').addEventListener('click', send);
+
+    $('viewReset').addEventListener('click', function () {
+      if (window.TableView3D && window.TableView3D.reset) window.TableView3D.reset();
+    });
+    $('tableCanvas').addEventListener('pointerdown', function () {
+      $('viewHint').classList.add('gone');
+    });
+
+    $('tabs').addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (b) setView(b.dataset.view);
+    });
+    window.addEventListener('resize', function () { if (S.view === 'table') drawTable(); });
 
     $('mesh').addEventListener('click', function (e) {
       e.stopPropagation();
@@ -539,8 +690,21 @@
   } catch (e) { /* private mode */ }
 
   S.cells = blank(S.size);
-  buildBoard(); renderSizes(); renderPalette(); renderPresets(); renderTools(); renderArms(); renderMesh(); render();
+  buildBoard(); renderSizes(); renderBench(); renderPalette(); renderPresets(); renderTools(); renderArms(); renderMesh(); render();
   wire();
   poll();
-  S.poll = setInterval(poll, 900);
+  // A build moves fast: an arm travels to a tile in under a second, so polling
+  // once every 900 ms showed a frozen arm beside a progress bar that kept
+  // climbing. Watch closely while something is happening, idle back when not.
+  var FAST = 220, SLOW = 1100;
+  S.pollEvery = SLOW;
+  function schedulePoll() {
+    var want = (S.view === 'table' && S.job && !S.job.done) ? FAST : SLOW;
+    if (want !== S.pollEvery || !S.poll) {
+      S.pollEvery = want;
+      if (S.poll) clearInterval(S.poll);
+      S.poll = setInterval(function () { poll(); schedulePoll(); }, want);
+    }
+  }
+  schedulePoll();
 })();

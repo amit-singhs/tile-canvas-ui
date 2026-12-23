@@ -19,6 +19,7 @@ import {
   now, tileSeconds, demoArmCount, makeDemoArms, advance, newDemoJob, publicJob, publicArms
 } from '../../shared/demo-engine.js';
 import { resolve as resolveConnection, forget } from './connection.js';
+import { findArmAgents } from './discovery.js';
 
 var JOB_KEY = 'canvas-job';
 
@@ -30,6 +31,9 @@ function httpJson(context, method, url, body) {
     context.http.request({
       url: url,
       type: method,
+      // A board-state that has gone away must not hang the UI. Without this a
+      // single unreachable host wedges every poll and every button.
+      timeout: 3000,
       headers: { 'Content-Type': 'application/json' },
       data: body === undefined ? undefined : JSON.stringify(body),
       success: function (r) {
@@ -37,7 +41,18 @@ function httpJson(context, method, url, body) {
         if (!text) { resolve(null); return; }
         try { resolve(JSON.parse(text)); } catch (e) { resolve(null); }
       },
-      error: function (e) { reject(new Error((e && (e.message || e.content)) || 'request failed')); }
+      error: function (e) {
+        // Keep the status and board-state's own words: a 4xx is board-state
+        // refusing something, which must reach the person, not be mistaken for
+        // a dead link and quietly turned into a demo build.
+        var text = (e && (e.message || e.content)) || 'request failed';
+        var said = null;
+        try { said = JSON.parse(text).error || null; } catch (x) { /* not json */ }
+        var err = new Error(said || text);
+        err.status = e && e.statusCode;
+        err.refused = !!(err.status >= 400 && err.status < 500);
+        reject(err);
+      }
     });
   });
 }
@@ -53,6 +68,55 @@ function liveBase(context) {
     if (!conn || !conn.url) throw new Error('No board-state connected.');
     return conn.url;
   });
+}
+
+/**
+ * Ask each arm agent where its joints are right now.
+ *
+ * board-state owns the world but not the arms: each agent reads its own joint
+ * angles from its ROS side. One round of calls per snapshot, in parallel, and a
+ * silent arm simply has no pose rather than breaking the view.
+ */
+function withPoses(context, out) {
+  var agents = (out.arms || []).filter(function (a) { return a.agent; });
+  if (!agents.length) {
+    // No agent URLs in the roster: ask discovery instead.
+    return findArmAgents(context).then(function (hits) {
+      return gatherPoses(context, out, hits.map(function (h) {
+        return { id: null, url: h.baseUrl };
+      }));
+    }, function () { return out; });
+  }
+  return gatherPoses(context, out, agents.map(function (a) { return { id: a.id, url: a.agent }; }));
+}
+
+function gatherPoses(context, out, targets) {
+  if (!targets.length) return Promise.resolve(out);
+  var calls = targets.map(function (t) {
+    return httpJson(context, 'GET', t.url + '/pose')
+      .then(function (p) { return p; }, function () { return null; });
+  });
+  return Promise.all(calls).then(function (poses) {
+    var byId = {};
+    for (var i = 0; i < poses.length; i++) {
+      if (poses[i] && poses[i].arm) byId[poses[i].arm] = poses[i];
+    }
+    out.arms = (out.arms || []).map(function (a) {
+      var p = byId[a.id];
+      if (!p) return a;
+      return Object.assign({}, a, {
+        links_mm: p.links_mm || null,
+        joints_deg: p.joints_deg || null,
+        tcp_mm: p.tcp_mm || null,
+        holding: !!p.holding,
+        held: p.held || null,
+        gripper_deg: typeof p.gripper_deg === 'number' ? p.gripper_deg : null,
+        motion: p.motion || null,
+        mount: a.mount || p.mount
+      });
+    });
+    return out;
+  }, function () { return out; });
 }
 
 /* ───────────────────────────── demo mode ───────────────────────────── */
@@ -80,11 +144,23 @@ export function snapshot(context) {
   return resolveConnection(context).then(function (conn) {
     if (conn && conn.url && !conn.error) {
       return httpJson(context, 'GET', conn.url + '/state').then(function (s) {
-        return { mode: 'live', connection: conn, job: (s && s.job) || null, arms: (s && s.arms) || [] };
+        var out = { mode: 'live', connection: conn, job: (s && s.job) || null,
+                    arms: (s && s.arms) || [], stock: (s && s.stock) || null,
+                    staging: (s && s.staging) || null,
+                    workcell: (s && s.workcell) || null,
+                    // the bench these arms make: largest grid, and how to set it up
+                    bench: (s && s.bench) || null };
+        // The arms themselves know where their joints are; board-state does not.
+        // Gather the live poses so the table view can draw them.
+        return withPoses(context, out);
       }, function (e) {
-        // it answered the probe but not now: drop the cache so recovery is quick
+        // It answered the probe but not now. Drop the cache so recovery is
+        // quick, then hand back a real demo bench — labelling the result
+        // 'demo' while returning no arms and no job is what made the view say
+        // there was nothing on the mesh while arms were still on screen.
+        var broken = { source: conn.source, url: conn.url, name: conn.name, error: e.message };
         return forget(context).then(function () {
-          return { mode: 'demo', connection: { source: conn.source, url: conn.url, name: conn.name, error: e.message }, job: null, arms: [] };
+          return demoSnapshot(context, env, broken);
         });
       });
     }
@@ -106,9 +182,22 @@ function demoSnapshot(context, env, conn) {
 /** Send a design to the mesh. design = { size, cells[] }. */
 export function startJob(context, design) {
   var env = context.env || {};
+  function demo(why) {
+    return saveJob(context, newDemoJob(env, design)).then(function () {
+      return why ? { ok: true, demo: true, degraded: why } : { ok: true, demo: true };
+    });
+  }
   return resolveConnection(context).then(function (conn) {
-    if (conn && conn.url && !conn.error) return httpJson(context, 'POST', conn.url + '/jobs', design);
-    return saveJob(context, newDemoJob(env, design)).then(function () { return { ok: true, demo: true }; });
+    if (!(conn && conn.url && !conn.error)) return demo(null);
+    return httpJson(context, 'POST', conn.url + '/jobs', design).then(function (r) {
+      return r || { ok: true };
+    }, function (e) {
+      // Refused on purpose (it cannot be built on this bench): say so.
+      if (e.refused) throw e;
+      // The mesh took the design nowhere: build it here rather than leaving the
+      // button looking broken.
+      return forget(context).then(function () { return demo(e.message); });
+    });
   });
 }
 
